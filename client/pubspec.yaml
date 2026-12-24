@@ -1,0 +1,35 @@
+name: mediaflow_demo
+description: "MediaFlow cross-platform short-video and audio demo client."
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  material_ui: ^1.1.0
+  flutter_riverpod: ^3.5.0
+  go_router: ^18.2.1
+  video_player: ^2.14.1
+  fvp: ^0.41.0
+  just_audio: ^0.10.6
+  just_audio_background: ^0.0.1-beta.17
+  audio_session: ^0.2.4
+  dio: ^5.11.1
+  cached_network_image: ^4.1.2
+  shared_preferences: ^2.5.6
+  uuid: ^4.7.0
+  path_provider: ^2.1.7
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,36 @@
+# Local planning draft (kept on disk, excluded from public code repo)
+/MediaFlow_Demo_Plan_v1.2.md
+
+# Media and local runtime data
+server/media/
+server/data/*.db
+server/data/*.db-wal
+server/data/*.db-shm
+server/.env
+server/.venv/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+
+# Flutter / Dart / IDE
+client/build/
+client/.dart_tool/
+client/.flutter-plugins
+client/.flutter-plugins-dependencies
+client/ios/Flutter/Generated.xcconfig
+client/ios/Flutter/flutter_export_environment.sh
+client/android/.gradle/
+client/android/local.properties
+client/windows/flutter/ephemeral/
+**/*.iml
+.idea/
+.vscode/
+
+# Signing and secrets
+**/*.keystore
+**/*.jks
+**/*.p12
+**/*.mobileprovision
+deploy/Caddyfile
+.env
+*.env.local
