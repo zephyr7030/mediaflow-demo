@@ -5,6 +5,25 @@
 > - Frequency-throttled runs cap all 3 CPU frequency policies and the GPU to their lowest available frequency steps. This simulates **reduced CPU/GPU compute headroom only** — it does **not** simulate low RAM, older hardware video decoders, or slow flash storage. Always refer to it as **frequency-throttled simulation**, never "low-end device benchmark."
 
 > - The figures below were measured **before** preloading was changed to wait until the current video has loaded, and have not been re-measured since.
+> - They also miss a stall: `buildDuration` and `rasterDuration` do not include time the main thread is blocked **between** frames. See the next section.
+
+---
+
+## Mid-Swipe Stall: Cause and Fix
+
+Measured on the same phone (120 Hz, profile build, 12 swipes per run) from the gaps between consecutive `vsyncStart` timestamps, with timestamps around each player's creation and release.
+
+| | Before | After |
+| --- | --- | --- |
+| When the old player is released | `166–176 ms` after the swipe starts, page still moving | `451–461 ms`, page within 2 px of rest |
+| Longest gap at the page change, mid-swipe | `25–33 ms` in 12 of 12 swipes | none in 12 of 12 swipes |
+| Longest gap once the page has stopped | — | `25–41 ms`, not visible as movement |
+| Time for the page to stop | `~975 ms` | `~543 ms` |
+
+- Cause: releasing the previous `ExoPlayer` blocks Android's main thread for about 30 ms, and Flutter runs Dart UI work on that same thread. A Dart isolate cannot help, because the blocking call is in the platform player, not in Dart.
+- Fix: keep the previous player paused on its last frame, and release it and preload the next one only after the page has settled. At most 2 players still exist at once.
+- Occasional single dropped frames (`17 ms`) remain in both versions.
+- Covers were also taken from second 2 of each clip while playback starts at second 0, so the picture jumped when playback began. Covers now use the first frame.
 
 ---
 

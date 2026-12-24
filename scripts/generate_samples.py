@@ -105,7 +105,6 @@ def _generate_video_pair(
         print(f"Generating {cover.name} ...")
         _run([
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-            "-ss", "00:00:02",
             "-i", str(out_720),
             "-frames:v", "1", "-q:v", "3",
             str(cover),

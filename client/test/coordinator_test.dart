@@ -722,6 +722,73 @@ void main() {
       coordinator.dispose();
     }
   });
+
+  group('While a swipe is still moving', () {
+    late List<FakeVideoHandle> created;
+    late PlaybackCoordinator coordinator;
+
+    setUp(() async {
+      created = [];
+      coordinator = PlaybackCoordinator(
+        handleFactory: ({required String url, File? localFile}) {
+          final h = FakeVideoHandle(url: url);
+          created.add(h);
+          return h;
+        },
+        qualitySelector: QualitySelector(),
+        settleDuration: const Duration(milliseconds: 20),
+      );
+      coordinator.updateFeed(_makeFeed(6));
+      coordinator.onPageChanged(0, immediate: true);
+      await coordinator.idle;
+      coordinator.setScrolling(true);
+    });
+    tearDown(() => coordinator.dispose());
+
+    test('no player is released or created until it settles', () async {
+      coordinator.onPageChanged(1);
+      await coordinator.idle;
+      expect(created.length, 2);
+      expect(created[0].disposed, isFalse);
+      expect(created[0].playing, isFalse);
+      expect(created[1].playing, isTrue);
+      expect(coordinator.slotFor('video_001'), isNotNull); // still shows its last frame
+
+      coordinator.setScrolling(false);
+      await coordinator.idle;
+      expect(created[0].disposed, isTrue);
+      expect(coordinator.preloadSlot!.mediaId, 'video_003');
+      expect(coordinator.maxObservedLivePlayers, 2);
+    });
+
+    test('swiping back reuses the player that was just left', () async {
+      coordinator.onPageChanged(1);
+      await coordinator.idle;
+      coordinator.onPageChanged(0);
+      await coordinator.idle;
+      expect(created[0].playing, isTrue);
+      expect(created[1].playing, isFalse);
+
+      coordinator.setScrolling(false);
+      await coordinator.idle;
+      expect(created[0].disposed, isFalse);
+      expect(coordinator.currentSlot!.mediaId, 'video_001');
+      expect(coordinator.preloadSlot!.mediaId, 'video_002');
+      expect(coordinator.maxObservedLivePlayers, 2);
+    });
+
+    test('flicking past several pages only starts the one it stops on', () async {
+      for (var i = 1; i <= 4; i++) {
+        coordinator.onPageChanged(i);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      }
+      expect(created.where((h) => h.playing), isEmpty);
+      coordinator.setScrolling(false);
+      await coordinator.idle;
+      expect(created.where((h) => h.playing).single.url, contains('video_005'));
+      expect(coordinator.maxObservedLivePlayers, 2);
+    });
+  });
 }
 
 /// Platform-channel commands take a few milliseconds on real devices.

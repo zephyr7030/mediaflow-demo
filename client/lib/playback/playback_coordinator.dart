@@ -101,6 +101,11 @@ class PlaybackCoordinator extends ChangeNotifier {
 
   PlayerSlot? _currentSlot;
   PlayerSlot? _preloadSlot;
+
+  /// The video just swiped away from. Releasing a player blocks the main thread for ~30 ms, so it
+  /// stays paused on its last frame until the swipe has visually settled.
+  PlayerSlot? _retiredSlot;
+  bool _scrolling = false;
   int _nextSlotId = 1;
 
   // Serializes slot state mutations and disposals ONLY (never awaits network initialize()).
@@ -127,6 +132,14 @@ class PlaybackCoordinator extends ChangeNotifier {
   PlayerSlot? get currentSlot => _currentSlot;
   PlayerSlot? get preloadSlot => _preloadSlot;
   int get livePlayerCount => _livePlayerCount;
+
+  /// The live player holding [mediaId], in whatever role, so a page can show its real frame.
+  PlayerSlot? slotFor(String mediaId) {
+    for (final slot in [_currentSlot, _preloadSlot, _retiredSlot]) {
+      if (slot != null && !slot.disposed && slot.mediaId == mediaId) return slot;
+    }
+    return null;
+  }
   int get maxObservedLivePlayers => _maxObservedLivePlayers;
   int get currentIndex => _currentIndex;
   String? get currentMediaId => _currentMediaId;
@@ -259,8 +272,9 @@ class PlaybackCoordinator extends ChangeNotifier {
     _settleTimer?.cancel();
     _cancelBackgroundTimers(cancelPrefetchDownloads: mediaChanged);
 
-    // If target video is already in preload (initialized OR still initializing!), promote immediately!
-    if (_preloadSlot != null && _preloadSlot!.mediaId == _currentMediaId && !_preloadSlot!.disposed) {
+    // If target video already has a player (preloaded, still initializing, or just swiped away
+    // from), promote it immediately!
+    if (_reusableSlotFor(nextTargetId) != null) {
       final now = DateTime.now();
       _enqueue(() => _settleToCurrent(startPreload: true, settledAt: now));
       return;
@@ -279,11 +293,37 @@ class PlaybackCoordinator extends ChangeNotifier {
     }
   }
 
+  PlayerSlot? _reusableSlotFor(String mediaId) {
+    for (final slot in [_preloadSlot, _retiredSlot]) {
+      if (slot != null && !slot.disposed && slot.mediaId == mediaId) return slot;
+    }
+    return null;
+  }
+
+  /// The feed reports when a swipe starts and when it has visually settled. Creating and releasing
+  /// players is held back in between, because both would drop frames mid-swipe.
+  void setScrolling(bool scrolling) {
+    if (_disposed || _scrolling == scrolling) return;
+    _scrolling = scrolling;
+    if (scrolling || !_feedVisible) return;
+    _settleTimer?.cancel();
+    final settledAt = DateTime.now();
+    _enqueue(() => _settleToCurrent(startPreload: true, settledAt: settledAt));
+  }
+
+  Future<void> _releaseRetired() async {
+    final slot = _retiredSlot;
+    if (slot == null) return;
+    await _disposeSlot(slot);
+    _retiredSlot = null;
+  }
+
   Future<void> _settleToCurrent({
     required bool startPreload,
     required DateTime settledAt,
   }) async {
     if (_disposed || _currentMediaId == null) return;
+    if (!_scrolling && _retiredSlot?.mediaId != _currentMediaId) await _releaseRetired();
     final targetId = _currentMediaId!;
     final targetItem = _findItem(targetId);
     if (targetItem == null) return;
@@ -292,7 +332,7 @@ class PlaybackCoordinator extends ChangeNotifier {
     if (_currentSlot != null && _currentSlot!.mediaId == targetId && !_currentSlot!.disposed) {
       _currentSlot!.settleRequestedAt ??= settledAt;
       if (_currentSlot!.initialized && shouldPlayNow) {
-        await _safePlayCurrent();
+        if (_currentSlot!.phase != PlaybackPhase.playing) await _safePlayCurrent();
       } else if (!_currentSlot!.initialized) {
         _startLoadTimerIfNeeded(_currentSlot!);
       }
@@ -302,11 +342,18 @@ class PlaybackCoordinator extends ChangeNotifier {
       return;
     }
 
-    // Case 2: Preload slot matches target (ready OR still initializing!) -> promote directly!
-    if (_preloadSlot != null && _preloadSlot!.mediaId == targetId && !_preloadSlot!.disposed) {
-      final promoted = _preloadSlot!;
-      _preloadSlot = null;
-      await _disposeSlot(_currentSlot);
+    // Case 2: A live player already holds the target (ready OR still initializing!) -> promote it.
+    final promoted = _reusableSlotFor(targetId);
+    if (promoted != null) {
+      if (identical(promoted, _preloadSlot)) _preloadSlot = null;
+      if (identical(promoted, _retiredSlot)) _retiredSlot = null;
+      final previous = _currentSlot;
+      if (_scrolling && previous != null && previous.initialized && _retiredSlot == null) {
+        _detachCurrentListener(previous);
+        _retiredSlot = previous;
+      } else {
+        await _disposeSlot(previous);
+      }
       _currentSlot = promoted;
       promoted.isPreload = false;
       promoted.settleRequestedAt = settledAt;
@@ -334,6 +381,9 @@ class PlaybackCoordinator extends ChangeNotifier {
       return;
     }
 
+    // Mid-swipe there is nothing to promote: the cover stays until setScrolling(false) settles.
+    if (_scrolling) return;
+
     // Case 3: Neither matches -> dispose out-of-window slots FIRST so live count stays <= 2!
     await _disposeSlot(_currentSlot);
     _currentSlot = null;
@@ -358,7 +408,8 @@ class PlaybackCoordinator extends ChangeNotifier {
   }
 
   Future<void> _ensurePreload() async {
-    if (_disposed || !enablePreload || !_feedVisible || _inDetail) return;
+    if (_disposed || !enablePreload || !_feedVisible || _inDetail || _scrolling) return;
+    await _releaseRetired();
     final nextId = _nextMediaId;
     if (nextId == null) {
       await _disposeSlot(_preloadSlot);
@@ -571,6 +622,9 @@ class PlaybackCoordinator extends ChangeNotifier {
     }
     if (_preloadSlot?.slotId == slot.slotId) {
       _preloadSlot = null;
+    }
+    if (_retiredSlot?.slotId == slot.slotId) {
+      _retiredSlot = null;
     }
     if (slot.initialized) {
       try {
@@ -852,6 +906,7 @@ class PlaybackCoordinator extends ChangeNotifier {
   void setFeedVisible(bool visible) {
     if (_feedVisible == visible) return;
     _feedVisible = visible;
+    _scrolling = false;
     _settleTimer?.cancel();
     if (!visible) {
       _cancelBackgroundTimers(cancelPrefetchDownloads: true);
@@ -860,6 +915,7 @@ class PlaybackCoordinator extends ChangeNotifier {
     notifyListeners();
     _enqueue(() async {
       if (!visible) {
+        await _releaseRetired();
         await _disposeSlot(_preloadSlot);
         _preloadSlot = null;
         notifyListeners();
@@ -872,6 +928,7 @@ class PlaybackCoordinator extends ChangeNotifier {
   void enterDetail() {
     if (_inDetail) return;
     _inDetail = true;
+    setScrolling(false);
     _cancelBackgroundTimers();
     _pauseCurrentImmediately();
   }
@@ -933,6 +990,7 @@ class PlaybackCoordinator extends ChangeNotifier {
     _settleTimer?.cancel();
     _cancelBackgroundTimers(cancelPrefetchDownloads: true);
     _audioSub?.cancel();
+    unawaited(_disposeSlot(_retiredSlot));
     unawaited(_disposeSlot(_preloadSlot));
     unawaited(_disposeSlot(_currentSlot));
     _progress.dispose();

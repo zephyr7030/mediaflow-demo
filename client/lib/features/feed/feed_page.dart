@@ -144,6 +144,25 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     unawaited(_loadMoreIfNeeded(idx));
   }
 
+  /// Reports the swipe to the coordinator. The snap animation keeps running for several hundred
+  /// milliseconds after the page looks still, so "settled" is judged by distance, not by its end.
+  bool _onScroll(ScrollNotification n) {
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+    if (n is ScrollStartNotification) {
+      _coordinator.setScrolling(true);
+    } else if (n is ScrollEndNotification) {
+      _coordinator.setScrolling(false);
+    } else if (n is ScrollUpdateNotification &&
+        n.dragDetails == null &&
+        defaultTargetPlatform != TargetPlatform.windows) {
+      // Windows pages with a short fixed animation, whose end is reported above.
+      final height = n.metrics.viewportDimension;
+      final offset = n.metrics.pixels / height;
+      if ((offset - offset.roundToDouble()).abs() * height < 2) _coordinator.setScrolling(false);
+    }
+    return false;
+  }
+
   void _jumpBy(int delta) {
     if (_feedIds.isEmpty || !_pageController.hasClients) return;
     final target = (_currentPage + delta).clamp(0, _feedIds.length - 1);
@@ -265,36 +284,41 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     // never cancels animateToPage and snaps back to the previous page.
     final feedView = Listener(
       onPointerSignal: _handlePointerSignal,
-      child: PageView.builder(
-        controller: _pageController,
-        scrollDirection: Axis.vertical,
-        physics: isDesktop ? const NeverScrollableScrollPhysics() : const PageScrollPhysics(),
-        itemCount: _feedIds.length,
-        onPageChanged: _onPageChanged,
-        itemBuilder: (context, idx) {
-          final item = repo.getById(_feedIds[idx]);
-          if (item == null) return const SizedBox.shrink();
-          final slot = coordinator.currentSlot;
-          final activeForThis = slot != null && slot.mediaId == item.id && !slot.disposed;
-          final isCached = cache.isCached(item.id, VideoQuality.high) ||
-              cache.isCached(item.id, VideoQuality.low);
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onScroll,
+        child: PageView.builder(
+          controller: _pageController,
+          scrollDirection: Axis.vertical,
+          physics: isDesktop ? const NeverScrollableScrollPhysics() : const _SnappyPagePhysics(),
+          itemCount: _feedIds.length,
+          onPageChanged: _onPageChanged,
+          itemBuilder: (context, idx) {
+            final item = repo.getById(_feedIds[idx]);
+            if (item == null) return const SizedBox.shrink();
+            final slot = coordinator.slotFor(item.id);
+            final activeForThis = slot != null &&
+                identical(slot, coordinator.currentSlot) &&
+                item.id == coordinator.currentMediaId;
+            final isCached = cache.isCached(item.id, VideoQuality.high) ||
+                cache.isCached(item.id, VideoQuality.low);
 
-          return _VideoFeedTile(
-            item: item,
-            slot: activeForThis ? slot : null,
-            phase: activeForThis ? coordinator.currentPhase : PlaybackPhase.idle,
-            progressListenable: activeForThis ? coordinator.progressListenable : null,
-            isCached: isCached,
-            showInlineOverlay: !isDesktop,
-            onTogglePlay: () => coordinator.togglePlayPause(),
-            onSeek: (pos) => coordinator.seekTo(pos),
-            onRetry: () => coordinator.retryCurrent(),
-            onToggleLike: () => repo.toggleLike(item.id),
-            onOpenComments: () => CommentsSheet.show(context, item.id),
-            onOpenDetail: () => _openDetail(item.id),
-            activePlayersCount: coordinator.livePlayerCount,
-          );
-        },
+            return _VideoFeedTile(
+              item: item,
+              slot: slot,
+              phase: activeForThis ? coordinator.currentPhase : PlaybackPhase.idle,
+              progressListenable: activeForThis ? coordinator.progressListenable : null,
+              isCached: isCached,
+              showInlineOverlay: !isDesktop,
+              onTogglePlay: () => coordinator.togglePlayPause(),
+              onSeek: (pos) => coordinator.seekTo(pos),
+              onRetry: () => coordinator.retryCurrent(),
+              onToggleLike: () => repo.toggleLike(item.id),
+              onOpenComments: () => CommentsSheet.show(context, item.id),
+              onOpenDetail: () => _openDetail(item.id),
+              activePlayersCount: coordinator.livePlayerCount,
+            );
+          },
+        ),
       ),
     );
 
@@ -337,6 +361,20 @@ class _FeedPageState extends ConsumerState<FeedPage> {
 
     return Scaffold(body: feedView);
   }
+}
+
+/// The default page spring creeps for about 0.8 s before it stops. This one snaps in roughly half
+/// the time, so the next video can start preloading sooner.
+class _SnappyPagePhysics extends PageScrollPhysics {
+  const _SnappyPagePhysics({super.parent});
+
+  @override
+  _SnappyPagePhysics applyTo(ScrollPhysics? ancestor) =>
+      _SnappyPagePhysics(parent: buildParent(ancestor));
+
+  @override
+  SpringDescription get spring =>
+      SpringDescription.withDampingRatio(mass: 0.5, stiffness: 300, ratio: 1);
 }
 
 class _VideoFeedTile extends StatelessWidget {
@@ -602,7 +640,7 @@ class _VideoFeedTile extends StatelessWidget {
                 )
               else
                 BufferedProgressBar(
-                  position: Duration.zero,
+                  position: slot?.handle.snapshot.position ?? Duration.zero,
                   buffered: Duration.zero,
                   duration: fallbackDuration,
                 ),
