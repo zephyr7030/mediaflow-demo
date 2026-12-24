@@ -1,7 +1,10 @@
 class AppConfig {
   const AppConfig._();
 
-  static const String apiBaseUrl = String.fromEnvironment(
+  /// Packaged demo that carries its own sample data instead of calling the FastAPI server.
+  static const bool offlineDemo = bool.fromEnvironment('OFFLINE_DEMO');
+
+  static String apiBaseUrl = const String.fromEnvironment(
     'API_BASE_URL',
     defaultValue: 'http://127.0.0.1:8090',
   );

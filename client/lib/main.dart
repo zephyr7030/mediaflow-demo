@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'app/app.dart';
 import 'app/providers.dart';
 import 'core/api_client.dart';
+import 'core/app_config.dart';
+import 'core/offline_server.dart';
 import 'core/perf_tracer.dart';
 import 'data/session_store.dart';
 import 'playback/audio_engine.dart';
@@ -36,6 +38,8 @@ Future<void> main() async {
     );
     audioEngine = AudioEngine();
   }
+
+  if (AppConfig.offlineDemo) AppConfig.apiBaseUrl = await OfflineServer.start();
 
   final sessionStore = await SessionStore.load();
   final apiClient = ApiClient(demoUserId: sessionStore.demoUserId);
