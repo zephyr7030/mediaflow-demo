@@ -161,7 +161,7 @@ class StubMediaCache extends MediaCache {
       files.containsKey(cacheKey(mediaId, quality));
 
   @override
-  Future<File?> getCachedFile(String mediaId, VideoQuality quality) async =>
+  Future<File?> getCachedFile(String mediaId, VideoQuality quality, {int? expectedBytes}) async =>
       files[cacheKey(mediaId, quality)];
 
   @override

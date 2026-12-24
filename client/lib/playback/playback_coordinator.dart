@@ -449,7 +449,11 @@ class PlaybackCoordinator extends ChangeNotifier {
     // Strict exact-quality cache lookup: NEVER substitute 360p cache when 720p was requested!
     File? cachedFile;
     if (mediaCache != null) {
-      cachedFile = await mediaCache!.getCachedFile(item.id, quality);
+      cachedFile = await mediaCache!.getCachedFile(
+        item.id,
+        quality,
+        expectedBytes: item.sizeForQuality(quality),
+      );
     }
 
     if (_disposed) return;
@@ -529,7 +533,11 @@ class PlaybackCoordinator extends ChangeNotifier {
             qualitySelector.preference == QualityPreference.auto) {
           final altQuality =
               slot.quality == VideoQuality.high ? VideoQuality.low : VideoQuality.high;
-          final altFile = await mediaCache!.getCachedFile(item.id, altQuality);
+          final altFile = await mediaCache!.getCachedFile(
+        item.id,
+        altQuality,
+        expectedBytes: item.sizeForQuality(altQuality),
+      );
           if (altFile != null && !_disposed && _currentMediaId == item.id) {
             final prevSettle = slot.settleRequestedAt;
             await _disposeSlot(slot);

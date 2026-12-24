@@ -236,7 +236,6 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     final coordinator = ref.watch(playbackCoordinatorProvider);
     final session = ref.watch(sessionStoreProvider);
     final qs = ref.watch(qualitySelectorProvider);
-    final cache = ref.watch(mediaCacheProvider);
 
     if (_loading) {
       return Scaffold(
@@ -299,15 +298,12 @@ class _FeedPageState extends ConsumerState<FeedPage> {
             final activeForThis = slot != null &&
                 identical(slot, coordinator.currentSlot) &&
                 item.id == coordinator.currentMediaId;
-            final isCached = cache.isCached(item.id, VideoQuality.high) ||
-                cache.isCached(item.id, VideoQuality.low);
 
             return _VideoFeedTile(
               item: item,
               slot: slot,
               phase: activeForThis ? coordinator.currentPhase : PlaybackPhase.idle,
               progressListenable: activeForThis ? coordinator.progressListenable : null,
-              isCached: isCached,
               showInlineOverlay: !isDesktop,
               onTogglePlay: () => coordinator.togglePlayPause(),
               onSeek: (pos) => coordinator.seekTo(pos),
@@ -315,7 +311,6 @@ class _FeedPageState extends ConsumerState<FeedPage> {
               onToggleLike: () => repo.toggleLike(item.id),
               onOpenComments: () => CommentsSheet.show(context, item.id),
               onOpenDetail: () => _openDetail(item.id),
-              activePlayersCount: coordinator.livePlayerCount,
             );
           },
         ),
@@ -336,12 +331,6 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                 child: _DesktopInfoPanel(
                   item: currentItem,
                   qualityPref: session.qualityPreference,
-                  currentQuality: coordinator.currentSlot?.quality,
-                  activePlayersCount: coordinator.livePlayerCount,
-                  maxPlayersCount: coordinator.maxObservedLivePlayers,
-                  estimatedBps: qs.estimatedBps,
-                  isCached: cache.isCached(currentItem.id, VideoQuality.high) ||
-                      cache.isCached(currentItem.id, VideoQuality.low),
                   onToggleLike: () => repo.toggleLike(currentItem.id),
                   onOpenComments: () => CommentsSheet.show(context, currentItem.id),
                   onOpenDetail: () => _openDetail(currentItem.id),
@@ -383,7 +372,6 @@ class _VideoFeedTile extends StatelessWidget {
     required this.slot,
     required this.phase,
     required this.progressListenable,
-    required this.isCached,
     required this.showInlineOverlay,
     required this.onTogglePlay,
     required this.onSeek,
@@ -391,14 +379,12 @@ class _VideoFeedTile extends StatelessWidget {
     required this.onToggleLike,
     required this.onOpenComments,
     required this.onOpenDetail,
-    required this.activePlayersCount,
   });
 
   final MediaItem item;
   final PlayerSlot? slot;
   final PlaybackPhase phase;
   final ValueListenable<ProgressState>? progressListenable;
-  final bool isCached;
   final bool showInlineOverlay;
   final VoidCallback onTogglePlay;
   final ValueChanged<Duration> onSeek;
@@ -406,7 +392,6 @@ class _VideoFeedTile extends StatelessWidget {
   final VoidCallback onToggleLike;
   final VoidCallback onOpenComments;
   final VoidCallback onOpenDetail;
-  final int activePlayersCount;
 
   @override
   Widget build(BuildContext context) {
@@ -505,18 +490,6 @@ class _VideoFeedTile extends StatelessWidget {
                   ),
                 ),
               ),
-            ),
-          ),
-
-        // Playback status for demo purposes (mobile only; desktop shows it in the side panel)
-        if (showInlineOverlay)
-          Positioned(
-            top: MediaQuery.paddingOf(context).top + 54,
-            left: 12,
-            child: _ChipBadge(
-              text: '${s.activePlayersPrefix}: $activePlayersCount/2'
-                  '${slot != null ? ' · ${slot!.quality == VideoQuality.low ? '360p' : '720p'}' : ''}'
-                  '${isCached ? ' · ${s.cachedBadge}' : ''}',
             ),
           ),
 
@@ -656,11 +629,6 @@ class _DesktopInfoPanel extends StatelessWidget {
   const _DesktopInfoPanel({
     required this.item,
     required this.qualityPref,
-    required this.currentQuality,
-    required this.activePlayersCount,
-    required this.maxPlayersCount,
-    required this.estimatedBps,
-    required this.isCached,
     required this.onToggleLike,
     required this.onOpenComments,
     required this.onOpenDetail,
@@ -670,11 +638,6 @@ class _DesktopInfoPanel extends StatelessWidget {
 
   final MediaItem item;
   final QualityPreference qualityPref;
-  final VideoQuality? currentQuality;
-  final int activePlayersCount;
-  final int maxPlayersCount;
-  final double? estimatedBps;
-  final bool isCached;
   final VoidCallback onToggleLike;
   final VoidCallback onOpenComments;
   final VoidCallback onOpenDetail;
@@ -684,9 +647,6 @@ class _DesktopInfoPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
-    final bwText = estimatedBps != null
-        ? '${(estimatedBps! / 1000).toStringAsFixed(0)} kbps'
-        : '--';
 
     return Container(
       color: const Color(0xFF13161D),
@@ -745,23 +705,6 @@ class _DesktopInfoPanel extends StatelessWidget {
               _QualityMenuButton(current: qualityPref, onChanged: onChangeQuality),
             ],
           ),
-          const SizedBox(height: 16),
-          Text(
-            '${s.activePlayersPrefix}: $activePlayersCount / 2 (${s.maxPrefix} $maxPlayersCount)',
-            style: const TextStyle(color: Colors.white54, fontSize: 12),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '${s.downloadedSpeedPrefix}: $bwText'
-            '${currentQuality != null ? ' · ${currentQuality == VideoQuality.low ? '360p' : '720p'}' : ''}'
-            '${isCached ? ' · ${s.cachedBadge}' : ''}',
-            style: const TextStyle(color: Colors.white54, fontSize: 12),
-          ),
-          const Spacer(),
-          Text(
-            s.keyboardHint,
-            style: const TextStyle(color: Colors.white38, fontSize: 12),
-          ),
         ],
       ),
     );
@@ -802,24 +745,6 @@ class _QualityMenuButton extends StatelessWidget {
         ),
         child: Text(label(current), style: const TextStyle(color: Colors.white, fontSize: 12)),
       ),
-    );
-  }
-}
-
-class _ChipBadge extends StatelessWidget {
-  const _ChipBadge({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.black45,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Text(text, style: const TextStyle(color: Colors.white70, fontSize: 11)),
     );
   }
 }

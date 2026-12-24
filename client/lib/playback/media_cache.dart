@@ -57,16 +57,23 @@ class MediaCache extends ChangeNotifier {
     return _cachedKeys.contains(cacheKey(mediaId, quality));
   }
 
-  Future<File?> getCachedFile(String mediaId, VideoQuality quality) async {
+  /// Pass [expectedBytes] so a copy of an older file under the same id is not used.
+  Future<File?> getCachedFile(String mediaId, VideoQuality quality, {int? expectedBytes}) async {
     final dir = await _ensureDir();
     final key = cacheKey(mediaId, quality);
     final file = File('${dir.path}${Platform.pathSeparator}$key.mp4');
-    if (await file.exists() && await file.length() > 0) {
+    if (await _isUsable(file, expectedBytes)) {
       _cachedKeys.add(key);
       return file;
     }
     _cachedKeys.remove(key);
     return null;
+  }
+
+  static Future<bool> _isUsable(File file, int? expectedBytes) async {
+    if (!await file.exists()) return false;
+    final length = await file.length();
+    return length > 0 && (expectedBytes == null || expectedBytes <= 0 || length == expectedBytes);
   }
 
   Future<File?> getAnyCachedFile(String mediaId) async {
@@ -115,7 +122,7 @@ class MediaCache extends ChangeNotifier {
     final dir = await _ensureDir();
     final key = cacheKey(item.id, quality);
     final finalFile = File('${dir.path}${Platform.pathSeparator}$key.mp4');
-    if (await finalFile.exists() && await finalFile.length() > 0) {
+    if (await _isUsable(finalFile, item.sizeForQuality(quality))) {
       _cachedKeys.add(key);
       return finalFile;
     }
