@@ -583,7 +583,8 @@ class _VideoFeedTile extends StatelessWidget {
   }
 }
 
-/// Fills the available space with a frame of [aspectRatio], cropping the overflow.
+/// Fills an upright screen with a frame of [aspectRatio], cropping the overflow. When the space is
+/// clearly wider than the frame, shows the whole frame instead.
 class _VideoFrame extends StatelessWidget {
   const _VideoFrame({required this.aspectRatio, required this.child});
 
@@ -593,9 +594,11 @@ class _VideoFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ClipRect(
-      child: FittedBox(
-        fit: BoxFit.cover,
-        child: SizedBox(width: 1280 * aspectRatio, height: 1280, child: child),
+      child: LayoutBuilder(
+        builder: (context, box) => FittedBox(
+          fit: box.maxWidth / box.maxHeight > aspectRatio * 1.35 ? BoxFit.contain : BoxFit.cover,
+          child: SizedBox(width: 1280 * aspectRatio, height: 1280, child: child),
+        ),
       ),
     );
   }

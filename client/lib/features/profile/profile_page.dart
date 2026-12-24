@@ -131,8 +131,8 @@ class ProfilePage extends ConsumerWidget {
                 ),
               ),
               SliverGrid.builder(
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 160,
                   mainAxisSpacing: 1.5,
                   crossAxisSpacing: 1.5,
                   childAspectRatio: 3 / 4,

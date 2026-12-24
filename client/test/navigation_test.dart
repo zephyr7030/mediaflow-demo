@@ -112,7 +112,7 @@ void main() {
     expect(find.text('Demo 暂不支持'), findsOneWidget);
   });
 
-  testWidgets('A wide Windows window shows the phone layout as a centred column', (tester) async {
+  testWidgets('A wide Windows window uses the same layout and shows the whole video', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
       await tester.binding.setSurfaceSize(const Size(1280, 720));
@@ -120,9 +120,13 @@ void main() {
       await _pumpApp(tester);
 
       final feed = tester.getRect(find.byType(PageView).first);
-      expect(feed.width, lessThan(460));
-      expect(feed.center.dx, 640);
+      expect(feed.width, 1280);
       expect(find.text('分享'), findsWidgets);
+      expect(tester.widget<FittedBox>(find.byType(FittedBox).first).fit, BoxFit.contain);
+
+      await tester.binding.setSurfaceSize(const Size(410, 720));
+      await tester.pump();
+      expect(tester.widget<FittedBox>(find.byType(FittedBox).first).fit, BoxFit.cover);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
