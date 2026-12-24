@@ -149,6 +149,20 @@ def test_dev_drop_like_response_executes_write(client: TestClient) -> None:
     assert detail["is_liked"] is True
 
 
+def test_seeded_likes_and_comments(client: TestClient) -> None:
+    items = client.get("/api/feed", params={"limit": 30}).json()["items"]
+    assert all(it["like_count"] > 0 and it["comment_count"] > 0 for it in items)
+
+    # The first video has a second page of comments; the fixture seeds twice, so no duplicates.
+    first = client.get("/api/media/video_001/comments").json()
+    assert len(first["items"]) == 20
+    second = client.get(
+        "/api/media/video_001/comments", params={"cursor": first["next_cursor"]}
+    ).json()
+    ids = [c["id"] for c in first["items"] + second["items"]]
+    assert len(ids) == len(set(ids)) == 26
+
+
 def test_audio_list(client: TestClient) -> None:
     r = client.get("/api/audio")
     assert r.status_code == 200

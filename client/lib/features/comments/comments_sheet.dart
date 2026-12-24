@@ -155,7 +155,12 @@ class _CommentsSheetState extends ConsumerState<CommentsSheet> {
         _pendingPayloadSignature = null;
         _submitting = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.commentSent)));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(s.commentSent),
+          duration: const Duration(milliseconds: 1400),
+        ),
+      );
     } catch (_) {
       if (!mounted) return;
       setState(() => _submitting = false);
@@ -167,6 +172,7 @@ class _CommentsSheetState extends ConsumerState<CommentsSheet> {
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final total = ref.watch(mediaRepositoryProvider).getById(widget.mediaId)?.commentCount;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -176,11 +182,18 @@ class _CommentsSheetState extends ConsumerState<CommentsSheet> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             child: Row(
               children: [
-                Text(
-                  '${s.comments} (${_comments.length}${_nextCursor != null ? '+' : ''})',
-                  style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                const SizedBox(width: 48),
+                Expanded(
+                  child: Text(
+                    total == null ? s.comments : s.commentTotal(total),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
-                const Spacer(),
                 IconButton(
                   icon: const Icon(Icons.close, color: Colors.white70),
                   onPressed: () => Navigator.of(context).pop(),
@@ -221,28 +234,7 @@ class _CommentsSheetState extends ConsumerState<CommentsSheet> {
                                 );
                               }
                               final c = _comments[idx];
-                              return Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 8),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      c.authorName,
-                                      style: const TextStyle(
-                                        color: Colors.white70,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    // Plain Text only (never render HTML).
-                                    Text(
-                                      c.content,
-                                      style: const TextStyle(color: Colors.white, fontSize: 14),
-                                    ),
-                                  ],
-                                ),
-                              );
+                              return _CommentTile(comment: c);
                             },
                           ),
           ),
@@ -298,6 +290,66 @@ class _CommentsSheetState extends ConsumerState<CommentsSheet> {
                     ),
                   ],
                 ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CommentTile extends StatelessWidget {
+  const _CommentTile({required this.comment});
+
+  final CommentItem comment;
+
+  static const _colors = [
+    Color(0xFF5B8DEF),
+    Color(0xFFE9896A),
+    Color(0xFF4DB6AC),
+    Color(0xFFB085F5),
+    Color(0xFFE6B450),
+  ];
+
+  String get _time {
+    final t = DateTime.tryParse(comment.createdAt)?.toLocal();
+    if (t == null) return '';
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = comment.authorName;
+    final color = _colors[name.codeUnits.fold(0, (a, b) => a + b) % _colors.length];
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CircleAvatar(
+            radius: 18,
+            backgroundColor: color,
+            child: Text(
+              name.characters.first,
+              style: const TextStyle(color: Colors.white, fontSize: 15),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name, style: const TextStyle(color: Colors.white54, fontSize: 13)),
+                const SizedBox(height: 3),
+                // Plain Text only (never render HTML).
+                Text(
+                  comment.content,
+                  style: const TextStyle(color: Colors.white, fontSize: 15),
+                ),
+                const SizedBox(height: 4),
+                Text(_time, style: const TextStyle(color: Colors.white38, fontSize: 12)),
               ],
             ),
           ),

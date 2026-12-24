@@ -857,6 +857,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       _cancelBackgroundTimers(cancelPrefetchDownloads: true);
       _pauseCurrentImmediately();
     }
+    notifyListeners();
     _enqueue(() async {
       if (!visible) {
         await _disposeSlot(_preloadSlot);

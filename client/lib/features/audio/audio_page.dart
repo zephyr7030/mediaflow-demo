@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
+import '../../app/theme.dart';
 import '../../core/app_config.dart';
 import '../../core/models.dart';
 import '../../l10n/app_strings.dart';
@@ -60,14 +61,20 @@ class _AudioPageState extends ConsumerState<AudioPage> {
     final s = AppStrings.of(context);
     final engine = ref.watch(audioEngineProvider);
     if (engine == null) {
-      return Scaffold(body: Center(child: Text(s.emptyAudio)));
+      return Scaffold(
+        backgroundColor: AppColors.background,
+        body: Center(child: Text(s.audioUnsupported)),
+      );
     }
 
     final current = engine.currentTrack;
 
     return Scaffold(
-      appBar: AppBar(title: Text(s.audioQueue)),
-      body: _loading
+      backgroundColor: AppColors.background,
+      // The Home page draws its Video / Audio tabs over the top of this page.
+      body: Padding(
+        padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + 52),
+        child: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
               ? Center(
@@ -86,6 +93,7 @@ class _AudioPageState extends ConsumerState<AudioPage> {
                       children: [
                         Expanded(
                           child: ListView.builder(
+                            padding: EdgeInsets.zero,
                             itemCount: _tracks.length,
                             itemBuilder: (context, idx) {
                               final t = _tracks[idx];
@@ -117,6 +125,7 @@ class _AudioPageState extends ConsumerState<AudioPage> {
                         if (current != null) _buildNowPlayingBar(context, s, engine, current),
                       ],
                     ),
+      ),
     );
   }
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -14,6 +15,62 @@ VIDEO_FEED_COUNT = 30
 def _file_size_or_default(media_dir: Path, rel_path: str, default: int) -> int:
     p = media_dir / rel_path
     return p.stat().st_size if p.is_file() else default
+
+
+SAMPLE_COMMENT_AUTHORS = ["小满", "阿南", "一禾", "木木", "柚子", "北北", "River", "Olive"]
+SAMPLE_COMMENTS = [
+    "画面好流畅，滑起来很跟手",
+    "这个配色太舒服了",
+    "循环看了三遍",
+    "第一帧出来得好快",
+    "背景音是什么？",
+    "弱网也能看，不错",
+    "已经点赞了",
+    "期待下一条",
+    "Love the colors here",
+    "进度条拖起来很顺",
+    "这条比上一条更好看",
+    "收藏了，慢慢看",
+    "Smooth even on slow network",
+]
+
+
+def _seed_interactions(conn: sqlite3.Connection) -> None:
+    """Sample likes and comments. Fixed keys make re-running safe and keep users' own data."""
+    for i in range(1, VIDEO_FEED_COUNT + 1):
+        media_id = f"video_{i:03d}"
+
+        like_count = 12 + (i * 37) % 180
+        conn.executemany(
+            "INSERT OR IGNORE INTO likes (media_id, demo_user_id, created_at) VALUES (?, ?, ?)",
+            [
+                (media_id, f"00000000-0000-4000-8000-{u:012d}", "2026-12-24T10:05:00Z")
+                for u in range(1, like_count + 1)
+            ],
+        )
+
+        # Every fifth video, starting with the first, has more than one page (20) of comments.
+        comment_count = 26 if i % 5 == 1 else 3 + (i * 5) % 9
+        conn.executemany(
+            """
+            INSERT INTO comments (client_id, media_id, author_name, content, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(client_id) DO UPDATE SET
+                author_name = excluded.author_name,
+                content = excluded.content,
+                created_at = excluded.created_at
+            """,
+            [
+                (
+                    f"10000000-0000-4000-8000-{k * 100 + i:012d}",
+                    media_id,
+                    SAMPLE_COMMENT_AUTHORS[(i * 3 + k) % len(SAMPLE_COMMENT_AUTHORS)],
+                    SAMPLE_COMMENTS[(i + k) % len(SAMPLE_COMMENTS)],
+                    f"2026-12-24T10:{6 + k:02d}:00Z",
+                )
+                for k in range(comment_count)
+            ],
+        )
 
 
 def seed_database(db_path: Path, media_dir: Path) -> None:
@@ -74,31 +131,7 @@ def seed_database(db_path: Path, media_dir: Path) -> None:
                 ),
             )
 
-        # Initial deterministic likes & comments (idempotent via fixed PK / client_id)
-        seed_users = [
-            "00000000-0000-4000-8000-000000000001",
-            "00000000-0000-4000-8000-000000000002",
-        ]
-        for i in range(1, 7):
-            vid = f"video_{i:03d}"
-            for u in seed_users[: (i % 2) + 1]:
-                conn.execute(
-                    "INSERT OR IGNORE INTO likes (media_id, demo_user_id, created_at) VALUES (?, ?, ?)",
-                    (vid, u, "2026-12-24T10:05:00Z"),
-                )
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO comments (client_id, media_id, author_name, content, created_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (
-                    f"10000000-0000-4000-8000-{i:012d}",
-                    vid,
-                    "Seed Bot",
-                    f"Initial sample comment for {vid}.",
-                    "2026-12-24T10:06:00Z",
-                ),
-            )
+        _seed_interactions(conn)
 
         for i in range(1, SAMPLE_COUNT_AUDIO + 1):
             aid = f"audio_{i:03d}"

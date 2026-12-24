@@ -43,6 +43,8 @@ class MediaRepository extends ChangeNotifier {
 
   Stream<String> get errorStream => _errors.stream;
 
+  Iterable<MediaItem> get videos => _items.values.where((e) => e.mediaType == 'video');
+
   MediaItem? getById(String mediaId) => _items[mediaId];
 
   bool isLikePending(String mediaId) {

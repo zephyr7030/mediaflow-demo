@@ -11,15 +11,20 @@ import 'package:video_player/video_player.dart';
 
 import '../../app/providers.dart';
 import '../../app/router.dart';
+import '../../app/theme.dart';
 import '../../core/app_config.dart';
 import '../../core/models.dart';
 import '../../l10n/app_strings.dart';
+import '../../playback/playback_coordinator.dart';
 import '../../playback/player_slot.dart';
 import '../../widgets/buffered_progress_bar.dart';
+import '../../widgets/unsupported.dart';
 import '../comments/comments_sheet.dart';
 
 class FeedPage extends ConsumerStatefulWidget {
   const FeedPage({super.key});
+
+  static const desktopPanelWidth = 340.0;
 
   @override
   ConsumerState<FeedPage> createState() => _FeedPageState();
@@ -36,15 +41,31 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   String? _error;
   int _currentPage = 0;
   DateTime _lastWheelAt = DateTime.fromMillisecondsSinceEpoch(0);
+  late final PlaybackCoordinator _coordinator;
+  bool _wasVisible = true;
 
   @override
   void initState() {
     super.initState();
+    // Listen directly: Riverpod pauses ref.listen while another tab hides this page.
+    _coordinator = ref.read(playbackCoordinatorProvider)..addListener(_restoreFocus);
     unawaited(_loadInitial());
+  }
+
+  /// Gives the keyboard back to the feed after returning from another tab.
+  void _restoreFocus() {
+    final visible = _coordinator.feedVisible;
+    if (visible && !_wasVisible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _keyboardFocus.requestFocus();
+      });
+    }
+    _wasVisible = visible;
   }
 
   @override
   void dispose() {
+    _coordinator.removeListener(_restoreFocus);
     _pageController.dispose();
     _keyboardFocus.dispose();
     super.dispose();
@@ -146,6 +167,8 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     if (_isTextInputFocused()) return KeyEventResult.ignored;
 
     final coordinator = ref.read(playbackCoordinatorProvider);
+    // Other tabs keep this page alive, so shortcuts must not reach a hidden feed.
+    if (!coordinator.feedVisible) return KeyEventResult.ignored;
     if (event.logicalKey == LogicalKeyboardKey.space) {
       unawaited(coordinator.togglePlayPause());
       return KeyEventResult.handled;
@@ -184,8 +207,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   }
 
   void _openDetail(String mediaId) {
-    final path = isMobilePlatform ? '/feed/detail/$mediaId' : '/detail/$mediaId';
-    context.push(path);
+    context.push('/home/detail/$mediaId');
   }
 
   @override
@@ -270,13 +292,6 @@ class _FeedPageState extends ConsumerState<FeedPage> {
             onToggleLike: () => repo.toggleLike(item.id),
             onOpenComments: () => CommentsSheet.show(context, item.id),
             onOpenDetail: () => _openDetail(item.id),
-            onToggleLocale: () => session.toggleLocale(),
-            onChangeQuality: (pref) async {
-              await session.setQualityPreference(pref);
-              qs.setPreference(pref);
-              coordinator.switchQualityNow();
-            },
-            qualityPref: session.qualityPreference,
             activePlayersCount: coordinator.livePlayerCount,
           );
         },
@@ -293,7 +308,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
             children: [
               Expanded(flex: 3, child: feedView),
               SizedBox(
-                width: 340,
+                width: FeedPage.desktopPanelWidth,
                 child: _DesktopInfoPanel(
                   item: currentItem,
                   qualityPref: session.qualityPreference,
@@ -338,9 +353,6 @@ class _VideoFeedTile extends StatelessWidget {
     required this.onToggleLike,
     required this.onOpenComments,
     required this.onOpenDetail,
-    required this.onToggleLocale,
-    required this.onChangeQuality,
-    required this.qualityPref,
     required this.activePlayersCount,
   });
 
@@ -356,9 +368,6 @@ class _VideoFeedTile extends StatelessWidget {
   final VoidCallback onToggleLike;
   final VoidCallback onOpenComments;
   final VoidCallback onOpenDetail;
-  final VoidCallback onToggleLocale;
-  final ValueChanged<QualityPreference> onChangeQuality;
-  final QualityPreference qualityPref;
   final int activePlayersCount;
 
   @override
@@ -377,10 +386,11 @@ class _VideoFeedTile extends StatelessWidget {
         // Cover-first: always rendered beneath video so users never see a black frame.
         ColoredBox(
           color: Colors.black,
-          child: Center(
-            child: AspectRatio(
-              aspectRatio: item.aspectRatio,
-              child: Stack(
+          child: _VideoFrame(
+            aspectRatio: item.aspectRatio,
+            // Phones fill the screen; desktop shows the whole frame.
+            fit: showInlineOverlay ? BoxFit.cover : BoxFit.contain,
+            child: Stack(
                 fit: StackFit.expand,
                 children: [
                   CachedNetworkImage(
@@ -394,7 +404,6 @@ class _VideoFeedTile extends StatelessWidget {
                   ),
                   if (showVideo) VideoPlayer(controller),
                 ],
-              ),
             ),
           ),
         ),
@@ -441,71 +450,86 @@ class _VideoFeedTile extends StatelessWidget {
             ),
           ),
 
-        // Top compact status bar (mobile only)
+        // Keeps white text readable on bright frames.
         if (showInlineOverlay)
-          Positioned(
-            top: MediaQuery.of(context).padding.top + 8,
-            left: 12,
-            right: 12,
-            child: Row(
-              children: [
-                _ChipBadge(
-                  text: '${s.activePlayersPrefix}: $activePlayersCount/2'
-                      '${slot != null ? ' · ${slot!.quality == VideoQuality.low ? '360p' : '720p'}' : ''}'
-                      '${isCached ? ' · ${s.cachedBadge}' : ''}',
-                ),
-                const Spacer(),
-                _QualityMenuButton(current: qualityPref, onChanged: onChangeQuality),
-                const SizedBox(width: 6),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    backgroundColor: Colors.black45,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    minimumSize: Size.zero,
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 260,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.transparent, Color(0xB3000000)],
                   ),
-                  onPressed: onToggleLocale,
-                  child: Text(s.languageLabel, style: const TextStyle(fontSize: 12)),
                 ),
-              ],
+              ),
             ),
           ),
 
-        // Bottom info + right action buttons (mobile only)
+        // Playback status for demo purposes (mobile only; desktop shows it in the side panel)
         if (showInlineOverlay)
           Positioned(
-            right: 12,
-            bottom: 84,
+            top: MediaQuery.paddingOf(context).top + 54,
+            left: 12,
+            child: _ChipBadge(
+              text: '${s.activePlayersPrefix}: $activePlayersCount/2'
+                  '${slot != null ? ' · ${slot!.quality == VideoQuality.low ? '360p' : '720p'}' : ''}'
+                  '${isCached ? ' · ${s.cachedBadge}' : ''}',
+            ),
+          ),
+
+        // Right action rail (mobile only)
+        if (showInlineOverlay)
+          Positioned(
+            right: 8,
+            bottom: 36,
             child: Column(
               children: [
+                _AuthorAvatar(name: item.authorName),
+                const SizedBox(height: 18),
                 _ActionIcon(
-                  icon: item.isLiked ? Icons.favorite : Icons.favorite_border,
-                  color: item.isLiked ? Colors.redAccent : Colors.white,
+                  icon: Icons.favorite,
+                  color: item.isLiked ? AppColors.accent : Colors.white,
                   label: '${item.likeCount}',
+                  semanticLabel: s.likesLabel,
                   onTap: onToggleLike,
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
                 _ActionIcon(
-                  icon: Icons.comment_outlined,
-                  color: Colors.white,
+                  icon: Icons.sms,
                   label: '${item.commentCount}',
+                  semanticLabel: s.comments,
                   onTap: onOpenComments,
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
                 _ActionIcon(
-                  icon: Icons.info_outline,
-                  color: Colors.white,
-                  label: s.details,
-                  onTap: onOpenDetail,
+                  icon: Icons.star,
+                  label: s.collect,
+                  semanticLabel: s.collect,
+                  onTap: () => showUnsupported(context),
                 ),
+                const SizedBox(height: 14),
+                _ActionIcon(
+                  icon: Icons.reply,
+                  mirrored: true,
+                  label: s.share,
+                  semanticLabel: s.share,
+                  onTap: () => showUnsupported(context),
+                ),
+                const SizedBox(height: 18),
+                const _MusicDisc(),
               ],
             ),
           ),
 
         Positioned(
           left: 16,
-          right: showInlineOverlay ? 80 : 16,
-          bottom: 12,
+          right: showInlineOverlay ? 76 : 16,
+          bottom: showInlineOverlay ? 4 : 12,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -513,16 +537,58 @@ class _VideoFeedTile extends StatelessWidget {
               if (showInlineOverlay) ...[
                 Text(
                   '@${item.authorName}',
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 6),
                 Text(
                   item.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white70, fontSize: 13),
+                  style: const TextStyle(color: Colors.white, fontSize: 14),
                 ),
                 const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Icon(Icons.music_note, size: 14, color: Colors.white),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        '${s.originalSound} · ${item.authorName}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onOpenDetail,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white24,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.info_outline, size: 14, color: Colors.white),
+                            const SizedBox(width: 4),
+                            Text(
+                              s.details,
+                              style: const TextStyle(color: Colors.white, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
               ],
               if (progressListenable != null)
                 ValueListenableBuilder<ProgressState>(
@@ -720,36 +786,115 @@ class _ChipBadge extends StatelessWidget {
   }
 }
 
+/// Scales a frame of [aspectRatio] into the available space.
+class _VideoFrame extends StatelessWidget {
+  const _VideoFrame({required this.aspectRatio, required this.fit, required this.child});
+
+  final double aspectRatio;
+  final BoxFit fit;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRect(
+      child: FittedBox(
+        fit: fit,
+        child: SizedBox(width: 1280 * aspectRatio, height: 1280, child: child),
+      ),
+    );
+  }
+}
+
 class _ActionIcon extends StatelessWidget {
   const _ActionIcon({
     required this.icon,
-    required this.color,
     required this.label,
+    required this.semanticLabel,
     required this.onTap,
+    this.color = Colors.white,
+    this.mirrored = false,
   });
 
   final IconData icon;
   final Color color;
   final String label;
+  final String semanticLabel;
   final VoidCallback onTap;
+  final bool mirrored;
+
+  @override
+  Widget build(BuildContext context) {
+    const shadows = [Shadow(color: Colors.black45, blurRadius: 6)];
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox(
+          width: 56,
+          child: Column(
+            children: [
+              Transform.flip(
+                flipX: mirrored,
+                child: Icon(icon, color: color, size: 36, shadows: shadows),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                style: const TextStyle(color: Colors.white, fontSize: 12, shadows: shadows),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AuthorAvatar extends StatelessWidget {
+  const _AuthorAvatar({required this.name});
+
+  final String name;
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTap: onTap,
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: const BoxDecoration(
-              color: Colors.black45,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(icon, color: color, size: 28),
-          ),
-          const SizedBox(height: 4),
-          Text(label, style: const TextStyle(color: Colors.white, fontSize: 12)),
-        ],
+      onTap: () => showUnsupported(context),
+      child: Container(
+        width: 50,
+        height: 50,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: const Color(0xFF3A4668),
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white, width: 1.5),
+        ),
+        child: Text(
+          name.characters.first,
+          style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700),
+        ),
+      ),
+    );
+  }
+}
+
+class _MusicDisc extends StatelessWidget {
+  const _MusicDisc();
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () => showUnsupported(context),
+      child: Container(
+        width: 46,
+        height: 46,
+        decoration: BoxDecoration(
+          color: const Color(0xFF26262C),
+          shape: BoxShape.circle,
+          border: Border.all(color: const Color(0xFF0C0C0F), width: 8),
+        ),
+        child: const Icon(Icons.music_note, size: 18, color: Colors.white),
       ),
     );
   }

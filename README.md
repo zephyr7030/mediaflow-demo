@@ -6,6 +6,7 @@
 
 - **Android**（已验证 Android 17 真机）：竖屏视频流、1 槽位预加载、点赞/评论/详情状态同步、弱网 `720p -> 360p` 自动降档与恢复、整段磁盘缓存、短时退后台音频播放与系统媒体控制（锁屏连续 10 分钟、暂停 5 分钟后通知栏恢复的长时挂机未执行）。
 - **Windows**（已验证 Windows 11）：`fvp` 视频后端、双栏桌面布局、鼠标滚轮单格切换、键盘快捷键、失焦继续播放与最小化暂停。首期不含桌面音频。
+- **界面**：顶部“视频 / 音频”，底部“首页 / 消息 / 我的”。播放、点赞、评论、详情、清晰度和语言设置可用；其余入口仅展示布局，点击提示“Demo 暂不支持”，消息与个人数据为示例。
 - **iOS**：**未经编译与设备验收**（仅保留平台守卫与 `Info.plist` `UIBackgroundModes: audio` 配置）。
 
 ---
@@ -38,7 +39,7 @@ python -m venv server/.venv
 server\.venv\Scripts\Activate.ps1
 pip install -r server/requirements.txt
 
-# 生成本地测试媒体并写入 30 条视频 + 3 条音频种子数据
+# 生成本地测试媒体，写入 30 条视频 + 3 条音频，以及示例点赞和评论（可重复执行）
 python scripts/generate_samples.py
 cd server
 python -m app.seed

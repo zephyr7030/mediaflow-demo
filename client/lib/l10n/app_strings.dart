@@ -47,6 +47,60 @@ class AppStrings {
   String get maxPrefix => isEn ? 'max' : '峰值';
   String get downloadedSpeedPrefix => isEn ? 'Est. BW' : '测速';
 
+  String get tabHome => isEn ? 'Home' : '首页';
+  String get tabMessages => isEn ? 'Messages' : '消息';
+  String get tabMe => isEn ? 'Me' : '我的';
+  String get unsupported => isEn ? 'Not supported in this demo' : 'Demo 暂不支持';
+  String get audioUnsupported =>
+      isEn ? 'Audio is not supported in the Windows demo' : 'Windows 版 Demo 暂不支持音频';
+  String get search => isEn ? 'Search' : '搜索';
+  String get more => isEn ? 'More' : '更多';
+  String get collect => isEn ? 'Save' : '收藏';
+  String get share => isEn ? 'Share' : '分享';
+  String get originalSound => isEn ? 'Original sound' : '原声';
+  String commentTotal(int n) => isEn ? '$n comments' : '$n 条评论';
+
+  String get newFollowers => isEn ? 'New followers' : '新朋友';
+  String get newFollowersHint => isEn ? 'Nobody new yet' : '暂时没有新朋友';
+  String get interactions => isEn ? 'Activity' : '互动消息';
+  String get interactionsHint =>
+      isEn ? 'Someone liked your video' : '有人赞了你的作品';
+  String get systemNotice => isEn ? 'System' : '系统通知';
+  String get systemNoticeHint => isEn ? 'Welcome to MediaFlow' : '欢迎使用 MediaFlow';
+  List<String> get sampleFriends => isEn
+      ? const ['Momo', 'Nori', 'River', 'Clay', 'Olive', 'Fern']
+      : const ['小满', '阿南', '一禾', '木木', '柚子', '北北'];
+  List<(String, String)> get sampleChats => isEn
+      ? const [
+          ('That last clip was great!', '10:24'),
+          ('See you this weekend', '09:10'),
+          ('[Shared a video]', 'Yesterday'),
+          ('Haha, sure', 'Yesterday'),
+          ('How did you shoot this?', 'Mon'),
+        ]
+      : const [
+          ('刚才那条视频拍得真好！', '10:24'),
+          ('周末见', '09:10'),
+          ('[分享视频]', '昨天'),
+          ('哈哈，可以', '昨天'),
+          ('这个是怎么拍的？', '周一'),
+        ];
+
+  String get settings => isEn ? 'Settings' : '设置';
+  String get language => isEn ? 'Language' : '语言';
+  String get demoId => isEn ? 'Demo ID' : 'Demo 号';
+  String get statLikes => isEn ? 'Likes' : '获赞';
+  String get statFriends => isEn ? 'Friends' : '互关';
+  String get statFollowing => isEn ? 'Following' : '关注';
+  String get statFollowers => isEn ? 'Followers' : '粉丝';
+  String get profileBio => isEn ? 'Sample profile for layout only' : '示例主页，仅展示界面';
+  String get editProfile => isEn ? 'Edit profile' : '编辑主页';
+  String get addFriends => isEn ? 'Find friends' : '添加朋友';
+  String get tabWorks => isEn ? 'Videos' : '作品';
+  String get tabPrivate => isEn ? 'Private' : '私密';
+  String get tabCollected => isEn ? 'Saved' : '收藏';
+  String get tabLiked => isEn ? 'Liked' : '喜欢';
+
   static AppStrings of(BuildContext context) {
     return Localizations.of<AppStrings>(context, AppStrings) ??
         const AppStrings(Locale('zh'));
