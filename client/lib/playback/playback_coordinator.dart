@@ -703,7 +703,8 @@ class PlaybackCoordinator extends ChangeNotifier {
           if (prevPhase != PlaybackPhase.playing) {
             _schedulePrefetchWhenStable(slot);
           }
-        } else if (snap.isInitialized && slot.initialized) {
+        } else if (snap.isInitialized && slot.initialized && prevPhase != PlaybackPhase.ready) {
+          // `ready` means play() is already on its way; calling it paused would flash the play icon.
           slot.phase = PlaybackPhase.paused;
           _prefetchTimer?.cancel();
         }

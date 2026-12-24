@@ -723,6 +723,26 @@ void main() {
     }
   });
 
+  test('a preloaded video never counts as paused on its way to playing', () async {
+    final coordinator = PlaybackCoordinator(
+      handleFactory: ({required String url, File? localFile}) => _ChattyVolumeHandle(url: url),
+      qualitySelector: QualitySelector(),
+    );
+    addTearDown(coordinator.dispose);
+    coordinator.updateFeed(_makeFeed(3));
+    coordinator.onPageChanged(0, immediate: true);
+    await coordinator.idle;
+
+    final phases = <PlaybackPhase>[];
+    coordinator.addListener(() {
+      if (coordinator.currentSlot?.mediaId == 'video_002') phases.add(coordinator.currentPhase);
+    });
+    coordinator.onPageChanged(1);
+    await coordinator.idle;
+    expect(phases, isNot(contains(PlaybackPhase.paused)));
+    expect(coordinator.currentPhase, PlaybackPhase.playing);
+  });
+
   group('While a swipe is still moving', () {
     late List<FakeVideoHandle> created;
     late PlaybackCoordinator coordinator;
@@ -789,6 +809,17 @@ void main() {
       expect(coordinator.maxObservedLivePlayers, 2);
     });
   });
+}
+
+/// Real players report a value change when the volume is set.
+class _ChattyVolumeHandle extends FakeVideoHandle {
+  _ChattyVolumeHandle({required super.url});
+
+  @override
+  Future<void> setVolume(double v) async {
+    await super.setVolume(v);
+    notify();
+  }
 }
 
 /// Platform-channel commands take a few milliseconds on real devices.

@@ -10,7 +10,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../app/providers.dart';
-import '../../app/router.dart';
 import '../../app/theme.dart';
 import '../../core/app_config.dart';
 import '../../core/models.dart';
@@ -23,8 +22,6 @@ import '../comments/comments_sheet.dart';
 
 class FeedPage extends ConsumerStatefulWidget {
   const FeedPage({super.key});
-
-  static const desktopPanelWidth = 340.0;
 
   @override
   ConsumerState<FeedPage> createState() => _FeedPageState();
@@ -234,8 +231,6 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     final s = AppStrings.of(context);
     final repo = ref.watch(mediaRepositoryProvider);
     final coordinator = ref.watch(playbackCoordinatorProvider);
-    final session = ref.watch(sessionStoreProvider);
-    final qs = ref.watch(qualitySelectorProvider);
 
     if (_loading) {
       return Scaffold(
@@ -276,11 +271,9 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       return Scaffold(body: Center(child: Text(s.emptyFeed)));
     }
 
-    final isDesktop = !isMobilePlatform && defaultTargetPlatform == TargetPlatform.windows;
-    final currentItem = repo.getById(_feedIds[_currentPage]);
-
-    // On Windows desktop, disable user-offset scrolling on PageView so native wheel scrolling
-    // never cancels animateToPage and snaps back to the previous page.
+    // On Windows, disable user-offset scrolling on PageView so native wheel scrolling never
+    // cancels animateToPage and snaps back to the previous page.
+    final wheelPaging = defaultTargetPlatform == TargetPlatform.windows;
     final feedView = Listener(
       onPointerSignal: _handlePointerSignal,
       child: NotificationListener<ScrollNotification>(
@@ -288,7 +281,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
         child: PageView.builder(
           controller: _pageController,
           scrollDirection: Axis.vertical,
-          physics: isDesktop ? const NeverScrollableScrollPhysics() : const _SnappyPagePhysics(),
+          physics: wheelPaging ? const NeverScrollableScrollPhysics() : const _SnappyPagePhysics(),
           itemCount: _feedIds.length,
           onPageChanged: _onPageChanged,
           itemBuilder: (context, idx) {
@@ -304,7 +297,6 @@ class _FeedPageState extends ConsumerState<FeedPage> {
               slot: slot,
               phase: activeForThis ? coordinator.currentPhase : PlaybackPhase.idle,
               progressListenable: activeForThis ? coordinator.progressListenable : null,
-              showInlineOverlay: !isDesktop,
               onTogglePlay: () => coordinator.togglePlayPause(),
               onSeek: (pos) => coordinator.seekTo(pos),
               onRetry: () => coordinator.retryCurrent(),
@@ -317,38 +309,12 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       ),
     );
 
-    if (isDesktop && currentItem != null) {
-      return Focus(
-        focusNode: _keyboardFocus,
-        autofocus: true,
-        onKeyEvent: _handleKeyEvent,
-        child: Scaffold(
-          body: Row(
-            children: [
-              Expanded(flex: 3, child: feedView),
-              SizedBox(
-                width: FeedPage.desktopPanelWidth,
-                child: _DesktopInfoPanel(
-                  item: currentItem,
-                  qualityPref: session.qualityPreference,
-                  onToggleLike: () => repo.toggleLike(currentItem.id),
-                  onOpenComments: () => CommentsSheet.show(context, currentItem.id),
-                  onOpenDetail: () => _openDetail(currentItem.id),
-                  onToggleLocale: () => session.toggleLocale(),
-                  onChangeQuality: (pref) async {
-                    await session.setQualityPreference(pref);
-                    qs.setPreference(pref);
-                    coordinator.switchQualityNow();
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    return Scaffold(body: feedView);
+    return Focus(
+      focusNode: _keyboardFocus,
+      autofocus: true,
+      onKeyEvent: _handleKeyEvent,
+      child: Scaffold(body: feedView),
+    );
   }
 }
 
@@ -372,7 +338,6 @@ class _VideoFeedTile extends StatelessWidget {
     required this.slot,
     required this.phase,
     required this.progressListenable,
-    required this.showInlineOverlay,
     required this.onTogglePlay,
     required this.onSeek,
     required this.onRetry,
@@ -385,7 +350,6 @@ class _VideoFeedTile extends StatelessWidget {
   final PlayerSlot? slot;
   final PlaybackPhase phase;
   final ValueListenable<ProgressState>? progressListenable;
-  final bool showInlineOverlay;
   final VoidCallback onTogglePlay;
   final ValueChanged<Duration> onSeek;
   final VoidCallback onRetry;
@@ -411,8 +375,6 @@ class _VideoFeedTile extends StatelessWidget {
           color: Colors.black,
           child: _VideoFrame(
             aspectRatio: item.aspectRatio,
-            // Phones fill the screen; desktop shows the whole frame.
-            fit: showInlineOverlay ? BoxFit.cover : BoxFit.contain,
             child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -474,133 +436,129 @@ class _VideoFeedTile extends StatelessWidget {
           ),
 
         // Keeps white text readable on bright frames.
-        if (showInlineOverlay)
-          const Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: 260,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Colors.transparent, Color(0xB3000000)],
-                  ),
+        const Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: 260,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Color(0xB3000000)],
                 ),
               ),
             ),
           ),
+        ),
 
-        // Right action rail (mobile only)
-        if (showInlineOverlay)
-          Positioned(
-            right: 8,
-            bottom: 36,
-            child: Column(
-              children: [
-                _AuthorAvatar(name: item.authorName),
-                const SizedBox(height: 18),
-                _ActionIcon(
-                  icon: Icons.favorite,
-                  color: item.isLiked ? AppColors.accent : Colors.white,
-                  label: '${item.likeCount}',
-                  semanticLabel: s.likesLabel,
-                  onTap: onToggleLike,
-                ),
-                const SizedBox(height: 14),
-                _ActionIcon(
-                  icon: Icons.sms,
-                  label: '${item.commentCount}',
-                  semanticLabel: s.comments,
-                  onTap: onOpenComments,
-                ),
-                const SizedBox(height: 14),
-                _ActionIcon(
-                  icon: Icons.star,
-                  label: s.collect,
-                  semanticLabel: s.collect,
-                  onTap: () => showUnsupported(context),
-                ),
-                const SizedBox(height: 14),
-                _ActionIcon(
-                  icon: Icons.reply,
-                  mirrored: true,
-                  label: s.share,
-                  semanticLabel: s.share,
-                  onTap: () => showUnsupported(context),
-                ),
-                const SizedBox(height: 18),
-                const _MusicDisc(),
-              ],
-            ),
+        // Right action rail
+        Positioned(
+          right: 8,
+          bottom: 36,
+          child: Column(
+            children: [
+              _AuthorAvatar(name: item.authorName),
+              const SizedBox(height: 18),
+              _ActionIcon(
+                icon: Icons.favorite,
+                color: item.isLiked ? AppColors.accent : Colors.white,
+                label: '${item.likeCount}',
+                semanticLabel: s.likesLabel,
+                onTap: onToggleLike,
+              ),
+              const SizedBox(height: 14),
+              _ActionIcon(
+                icon: Icons.sms,
+                label: '${item.commentCount}',
+                semanticLabel: s.comments,
+                onTap: onOpenComments,
+              ),
+              const SizedBox(height: 14),
+              _ActionIcon(
+                icon: Icons.star,
+                label: s.collect,
+                semanticLabel: s.collect,
+                onTap: () => showUnsupported(context),
+              ),
+              const SizedBox(height: 14),
+              _ActionIcon(
+                icon: Icons.reply,
+                mirrored: true,
+                label: s.share,
+                semanticLabel: s.share,
+                onTap: () => showUnsupported(context),
+              ),
+              const SizedBox(height: 18),
+              const _MusicDisc(),
+            ],
           ),
+        ),
 
         Positioned(
           left: 16,
-          right: showInlineOverlay ? 76 : 16,
-          bottom: showInlineOverlay ? 4 : 12,
+          right: 76,
+          bottom: 4,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (showInlineOverlay) ...[
-                Text(
-                  '@${item.authorName}',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
+              Text(
+                '@${item.authorName}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                item.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 14),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  const Icon(Icons.music_note, size: 14, color: Colors.white),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      '${s.originalSound} · ${item.authorName}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  item.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 14),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    const Icon(Icons.music_note, size: 14, color: Colors.white),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        '${s.originalSound} · ${item.authorName}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                  const SizedBox(width: 10),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onOpenDetail,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.info_outline, size: 14, color: Colors.white),
+                          const SizedBox(width: 4),
+                          Text(
+                            s.details,
+                            style: const TextStyle(color: Colors.white, fontSize: 12),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: onOpenDetail,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.white24,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.info_outline, size: 14, color: Colors.white),
-                            const SizedBox(width: 4),
-                            Text(
-                              s.details,
-                              style: const TextStyle(color: Colors.white, fontSize: 12),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-              ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
               if (progressListenable != null)
                 ValueListenableBuilder<ProgressState>(
                   valueListenable: progressListenable!,
@@ -625,143 +583,18 @@ class _VideoFeedTile extends StatelessWidget {
   }
 }
 
-class _DesktopInfoPanel extends StatelessWidget {
-  const _DesktopInfoPanel({
-    required this.item,
-    required this.qualityPref,
-    required this.onToggleLike,
-    required this.onOpenComments,
-    required this.onOpenDetail,
-    required this.onToggleLocale,
-    required this.onChangeQuality,
-  });
-
-  final MediaItem item;
-  final QualityPreference qualityPref;
-  final VoidCallback onToggleLike;
-  final VoidCallback onOpenComments;
-  final VoidCallback onOpenDetail;
-  final VoidCallback onToggleLocale;
-  final ValueChanged<QualityPreference> onChangeQuality;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = AppStrings.of(context);
-
-    return Container(
-      color: const Color(0xFF13161D),
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  s.appTitle,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ),
-              TextButton(onPressed: onToggleLocale, child: Text(s.languageLabel)),
-            ],
-          ),
-          const Divider(color: Colors.white12),
-          const SizedBox(height: 12),
-          Text(item.title, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 6),
-          Text('@${item.authorName}', style: const TextStyle(color: Colors.white70)),
-          const SizedBox(height: 10),
-          Text(item.description, style: const TextStyle(color: Colors.white60, fontSize: 13)),
-          const SizedBox(height: 20),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton.tonalIcon(
-                onPressed: onToggleLike,
-                icon: Icon(
-                  item.isLiked ? Icons.favorite : Icons.favorite_border,
-                  color: item.isLiked ? Colors.redAccent : null,
-                ),
-                label: Text('${item.likeCount}'),
-              ),
-              OutlinedButton.icon(
-                onPressed: onOpenComments,
-                icon: const Icon(Icons.comment_outlined),
-                label: Text('${item.commentCount}'),
-              ),
-              OutlinedButton.icon(
-                onPressed: onOpenDetail,
-                icon: const Icon(Icons.info_outline),
-                label: Text(s.details),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              Text('${s.qualityLabel}: ', style: const TextStyle(color: Colors.white70)),
-              _QualityMenuButton(current: qualityPref, onChanged: onChangeQuality),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _QualityMenuButton extends StatelessWidget {
-  const _QualityMenuButton({required this.current, required this.onChanged});
-
-  final QualityPreference current;
-  final ValueChanged<QualityPreference> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = AppStrings.of(context);
-    String label(QualityPreference p) {
-      switch (p) {
-        case QualityPreference.auto:
-          return s.qualityAuto;
-        case QualityPreference.high:
-          return s.quality720;
-        case QualityPreference.low:
-          return s.quality360;
-      }
-    }
-
-    return PopupMenuButton<QualityPreference>(
-      initialValue: current,
-      onSelected: onChanged,
-      itemBuilder: (_) => QualityPreference.values
-          .map((p) => PopupMenuItem<QualityPreference>(value: p, child: Text(label(p))))
-          .toList(),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: Colors.black45,
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Text(label(current), style: const TextStyle(color: Colors.white, fontSize: 12)),
-      ),
-    );
-  }
-}
-
-/// Scales a frame of [aspectRatio] into the available space.
+/// Fills the available space with a frame of [aspectRatio], cropping the overflow.
 class _VideoFrame extends StatelessWidget {
-  const _VideoFrame({required this.aspectRatio, required this.fit, required this.child});
+  const _VideoFrame({required this.aspectRatio, required this.child});
 
   final double aspectRatio;
-  final BoxFit fit;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     return ClipRect(
       child: FittedBox(
-        fit: fit,
+        fit: BoxFit.cover,
         child: SizedBox(width: 1280 * aspectRatio, height: 1280, child: child),
       ),
     );

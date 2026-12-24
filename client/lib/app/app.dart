@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,9 @@ import '../l10n/app_strings.dart';
 import '../playback/playback_coordinator.dart';
 import 'providers.dart';
 import 'router.dart';
+
+/// Widest width-to-height ratio the layout is drawn at. Phones held upright are narrower.
+const _maxAspectRatio = 0.62;
 
 class MediaFlowApp extends ConsumerStatefulWidget {
   const MediaFlowApp({super.key});
@@ -95,6 +99,18 @@ class _MediaFlowAppState extends ConsumerState<MediaFlowApp> {
         ),
       ),
       routerConfig: router,
+      // One phone layout everywhere: a wide desktop window shows it as a centred column.
+      builder: (context, child) => ColoredBox(
+        color: Colors.black,
+        child: Center(
+          child: LayoutBuilder(
+            builder: (context, box) => SizedBox(
+              width: math.min(box.maxWidth, box.maxHeight * _maxAspectRatio),
+              child: child,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -2,7 +2,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
-import '../../app/router.dart';
 import '../../app/shell.dart';
 import '../../l10n/app_strings.dart';
 import '../../widgets/unsupported.dart';
@@ -33,8 +32,6 @@ class _HomePageState extends ConsumerState<HomePage> {
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final tab = ref.watch(homeTabProvider);
-    // The desktop feed has its own info panel on the right; keep the bar over the video only.
-    final barRight = !isMobilePlatform && tab == HomeTab.video ? FeedPage.desktopPanelWidth : 0.0;
 
     return Scaffold(
       body: Stack(
@@ -51,7 +48,7 @@ class _HomePageState extends ConsumerState<HomePage> {
           Positioned(
             top: 0,
             left: 0,
-            right: barRight,
+            right: 0,
             child: SafeArea(
               bottom: false,
               child: SizedBox(
