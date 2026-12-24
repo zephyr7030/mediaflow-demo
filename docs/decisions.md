@@ -39,7 +39,9 @@ Each decision records: **Problem**, **Choice**, **Rejected Alternative**, and **
 - **Problem**: Awaiting `handle.initialize()` (up to 10s on weak networks) inside `_opQueue` blocks subsequent pauses and disposals — causing old-video audio crosstalk on swipe, delayed pause on background/detail/tab switch, and premature disposal/reload when swiping onto an still-initializing preload slot.
 - **Choice**: `_opQueue` serializes only fast slot state transitions and disposals (`livePlayerCount <= 2` still counts completed disposals), while `handle.initialize()` runs outside `_opQueue` and re-enters `_opQueue` on completion. Departed videos pause synchronously on swipe/detail/tab/background, and still-initializing preload slots are promoted in place without recreation.
 - **Rejected Alternative**: Running `await handle.initialize()` inside `_opQueue`.
-- **Evidence**: `client/test/coordinator_test.dart` (`P1-2 & P1-5`, `P1-3`, `Rule 3–6`).
+- **Windows caveat**: On Windows, fvp's `create()` itself waits for the network, and `VideoPlayerController.dispose()` waits for `create()`. `RealVideoPlayerHandle` therefore runs `initialize()` inside `FvpCreateCancellation` and cancels it before disposing; otherwise the dispose step would still block `_opQueue`.
+- **Slow first load**: A current video that has not loaded within the 3 s stall threshold counts as stalled, so `auto` drops to 360p instead of retrying 720p until the 10 s timeout.
+- **Evidence**: `client/test/coordinator_test.dart` (`P1-2 & P1-5`, `P1-3`, `Rule 3–6`, `Slow first load ...`, `Preload starts only after ...`) and `client/test/player_handle_test.dart`.
 
 ## 6. Isolated 10 Hz `progressListenable` vs Structural `PlaybackCoordinator` Notifications
 

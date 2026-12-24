@@ -595,4 +595,148 @@ void main() {
     expect(created.last.playing, isTrue);
     expect(created.last.position, const Duration(milliseconds: 4200));
   });
+
+  test('Slow first load in auto drops to 360p before the init timeout; manual 720p does not', () async {
+    Future<List<String>> run(QualityPreference preference) async {
+      final urls = <String>[];
+      final coordinator = PlaybackCoordinator(
+        handleFactory: ({required String url, File? localFile}) {
+          urls.add(url);
+          return FakeVideoHandle(
+            url: url,
+            initCompleter: url.contains('720p') ? Completer<void>() : null,
+          );
+        },
+        qualitySelector: QualitySelector(initialPreference: preference),
+        settleDuration: Duration.zero,
+        stallDowngradeThreshold: const Duration(milliseconds: 40),
+        initTimeout: const Duration(milliseconds: 400),
+        enablePreload: false,
+      );
+      coordinator.updateFeed(_makeFeed(1));
+      coordinator.onPageChanged(0, immediate: true);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      if (preference == QualityPreference.auto) {
+        expect(coordinator.currentPhase, PlaybackPhase.playing);
+        expect(coordinator.currentSlot!.quality, VideoQuality.low);
+      } else {
+        expect(coordinator.currentPhase, PlaybackPhase.preparing);
+      }
+      coordinator.dispose();
+      return urls;
+    }
+
+    final auto = await run(QualityPreference.auto);
+    expect(auto.length, 2);
+    expect(auto.last, contains('360p'));
+    expect((await run(QualityPreference.high)).single, contains('720p'));
+  });
+
+  test('Preload starts only after the current video has loaded', () async {
+    final currentInit = Completer<void>();
+    final created = <FakeVideoHandle>[];
+    final coordinator = PlaybackCoordinator(
+      handleFactory: ({required String url, File? localFile}) {
+        final h = FakeVideoHandle(
+          url: url,
+          initCompleter: url.contains('video_001') ? currentInit : null,
+        );
+        created.add(h);
+        return h;
+      },
+      qualitySelector: QualitySelector(),
+      settleDuration: Duration.zero,
+    );
+    addTearDown(coordinator.dispose);
+
+    coordinator.updateFeed(_makeFeed(3));
+    coordinator.onPageChanged(0, immediate: true);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(created.length, 1);
+
+    currentInit.complete();
+    await coordinator.idle;
+    expect(created.length, 2);
+    expect(coordinator.preloadSlot!.mediaId, 'video_002');
+  });
+
+  test('Leaving the feed inside the settle window resumes with the new page, not the old video', () async {
+    final created = <FakeVideoHandle>[];
+    final coordinator = PlaybackCoordinator(
+      handleFactory: ({required String url, File? localFile}) {
+        final h = FakeVideoHandle(url: url);
+        created.add(h);
+        return h;
+      },
+      qualitySelector: QualitySelector(),
+      settleDuration: const Duration(milliseconds: 60),
+    );
+    addTearDown(coordinator.dispose);
+
+    coordinator.updateFeed(_makeFeed(6));
+    coordinator.onPageChanged(2, immediate: true);
+    await coordinator.idle;
+
+    coordinator.onPageChanged(1); // backwards, so not preloaded
+    coordinator.setFeedVisible(false);
+    await Future<void>.delayed(const Duration(milliseconds: 90));
+    coordinator.setFeedVisible(true);
+    await coordinator.idle;
+
+    expect(coordinator.currentSlot!.mediaId, 'video_002');
+    final playing = created.where((h) => h.playing && !h.disposed).toList();
+    expect(playing.single.url, contains('video_002'));
+    expect(coordinator.livePlayerCount, lessThanOrEqualTo(2));
+  });
+
+  test('Backgrounding while play() is about to be issued never leaves the video playing', () async {
+    // Sweep the background event across the whole promote-and-play sequence.
+    for (var ms = 0; ms <= 24; ms += 2) {
+      final created = <FakeVideoHandle>[];
+      final coordinator = PlaybackCoordinator(
+        handleFactory: ({required String url, File? localFile}) {
+          final h = _SlowCommandHandle(url: url);
+          created.add(h);
+          return h;
+        },
+        qualitySelector: QualitySelector(),
+        settleDuration: Duration.zero,
+      );
+      coordinator.updateFeed(_makeFeed(3));
+      coordinator.onPageChanged(0, immediate: true);
+      await coordinator.idle;
+
+      coordinator.onPageChanged(1);
+      await Future<void>.delayed(Duration(milliseconds: ms));
+      coordinator.onAppLifecycleChanged(false);
+      await coordinator.idle;
+      expect(created.where((h) => h.playing && !h.disposed), isEmpty, reason: 'offset ${ms}ms');
+
+      coordinator.onAppLifecycleChanged(true);
+      await coordinator.idle;
+      expect(
+        created.where((h) => h.playing && !h.disposed).single.url,
+        contains('video_002'),
+        reason: 'offset ${ms}ms',
+      );
+      coordinator.dispose();
+    }
+  });
+}
+
+/// Platform-channel commands take a few milliseconds on real devices.
+class _SlowCommandHandle extends FakeVideoHandle {
+  _SlowCommandHandle({required super.url});
+
+  @override
+  Future<void> setVolume(double v) async {
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await super.setVolume(v);
+  }
+
+  @override
+  Future<void> play() async {
+    await super.play();
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
 }

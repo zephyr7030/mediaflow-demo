@@ -31,6 +31,8 @@ FastAPI Server (python -m app.main -> HOST:PORT from .env, default 127.0.0.1:809
    - `PlaybackCoordinator` serializes slot allocation and disposal through `_opQueue` (counting completed disposals), while running network `handle.initialize()` outside `_opQueue`.
    - Swiping away, entering Detail, switching tabs, minimizing, or starting external audio pauses the active player **immediately** without waiting behind slow weak-network preload initialization.
    - Swiping onto a preload slot whose `initialize()` is still in flight promotes that slot directly to `currentSlot` without destroying or reloading it.
+   - Releasing a player that is still loading cancels its creation first (`FvpCreateCancellation`). On Windows, fvp's `create()` waits for the network and `VideoPlayerController.dispose()` waits for `create()`, so without this a slow video would block the next one.
+   - The next video is preloaded only after the current one has loaded, and permission to play is re-checked right before and after `play()`.
 4. **Isolated 10 Hz Progress Updates**: Playback position/buffer updates flow through `PlaybackCoordinator.progressListenable` (`ValueListenable<ProgressState>`) directly to `BufferedProgressBar`, causing zero full-page `FeedPage` rebuilds during steady playback.
 5. **Audio/Video Mutual Exclusion**: The coordinator subscribes directly to `AudioEngine.playingStream` (reflecting the real player state, including lock-screen/notification actions) and pauses video whenever audio starts.
 6. **Single Retry Layer**: Exponential backoff + jitter + `Retry-After` lives exclusively in `RetryInterceptor`. Riverpod 3's built-in retry is explicitly disabled (`retry: (_, _) => null`).

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:fvp/fvp.dart' show FvpCreateCancellation;
 import 'package:video_player/video_player.dart';
 
 import '../core/models.dart';
@@ -121,6 +122,10 @@ class RealVideoPlayerHandle implements VideoPlayerHandle {
 
   final VideoPlayerController _controller;
 
+  // On Windows, fvp's create() waits for the network, and VideoPlayerController.dispose() waits
+  // for create(). Cancelling lets a still-loading player be released without waiting.
+  final FvpCreateCancellation _createCancellation = FvpCreateCancellation();
+
   @override
   VideoPlayerController? get nativeController => _controller;
 
@@ -152,7 +157,7 @@ class RealVideoPlayerHandle implements VideoPlayerHandle {
   void removeListener(VoidCallback listener) => _controller.removeListener(listener);
 
   @override
-  Future<void> initialize() => _controller.initialize();
+  Future<void> initialize() => _createCancellation.run(_controller.initialize);
 
   @override
   Future<void> play() => _controller.play();
@@ -170,7 +175,10 @@ class RealVideoPlayerHandle implements VideoPlayerHandle {
   Future<void> seekTo(Duration position) => _controller.seekTo(position);
 
   @override
-  Future<void> dispose() => _controller.dispose();
+  Future<void> dispose() {
+    _createCancellation.cancel();
+    return _controller.dispose();
+  }
 }
 
 class PlayerSlot {

@@ -4,6 +4,8 @@
 > - Test device is a flagship-class phone (**OnePlus PJE110**, Android 17 / API 37, **1264x2780 @ 120 Hz**), **not** a low-end device.
 > - Frequency-throttled runs cap all 3 CPU frequency policies and the GPU to their lowest available frequency steps. This simulates **reduced CPU/GPU compute headroom only** — it does **not** simulate low RAM, older hardware video decoders, or slow flash storage. Always refer to it as **frequency-throttled simulation**, never "low-end device benchmark."
 
+> - The figures below were measured **before** preloading was changed to wait until the current video has loaded, and have not been re-measured since.
+
 ---
 
 ## Methodology & Window Isolation

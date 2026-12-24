@@ -293,6 +293,8 @@ class PlaybackCoordinator extends ChangeNotifier {
       _currentSlot!.settleRequestedAt ??= settledAt;
       if (_currentSlot!.initialized && shouldPlayNow) {
         await _safePlayCurrent();
+      } else if (!_currentSlot!.initialized) {
+        _startLoadTimerIfNeeded(_currentSlot!);
       }
       if (startPreload && enablePreload && _feedVisible && !_inDetail) {
         await _ensurePreload();
@@ -312,10 +314,9 @@ class PlaybackCoordinator extends ChangeNotifier {
 
       if (promoted.initialized) {
         await promoted.handle.setVolume(1.0);
-        if (shouldPlayNow) {
-          await _safePlayCurrent();
+        if (await _safePlayCurrent()) {
           _recordFirstFrameIfNeeded(promoted);
-        } else {
+        } else if (!promoted.disposed) {
           await promoted.handle.pause();
           promoted.phase = PlaybackPhase.paused;
         }
@@ -323,6 +324,7 @@ class PlaybackCoordinator extends ChangeNotifier {
         // Still initializing on weak network: keep preparing, _runInitialize will start it on completion!
         promoted.phase = PlaybackPhase.preparing;
         _progress.value = ProgressState.zero;
+        _startLoadTimerIfNeeded(promoted);
       }
       notifyListeners();
 
@@ -369,6 +371,8 @@ class PlaybackCoordinator extends ChangeNotifier {
     await _disposeSlot(_preloadSlot);
     _preloadSlot = null;
 
+    // Leave all bandwidth to the current video until it has loaded; _runInitialize calls back here.
+    if (!(_currentSlot?.initialized ?? false)) return;
     if (_livePlayerCount >= 2) return;
     final nextItem = _findItem(nextId);
     if (nextItem == null) return;
@@ -425,6 +429,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       _currentSlot = slot;
       _progress.value = ProgressState.zero;
       _attachCurrentListener(slot);
+      _startLoadTimerIfNeeded(slot);
     }
     notifyListeners();
 
@@ -489,6 +494,7 @@ class PlaybackCoordinator extends ChangeNotifier {
           }
         }
 
+        if (!slot.isPreload) _stallTimer?.cancel();
         slot.phase = PlaybackPhase.error;
         slot.errorMessage = initError.toString();
         notifyListeners();
@@ -503,6 +509,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       }
 
       slot.initialized = true;
+      if (!slot.isPreload) _stallTimer?.cancel();
       await slot.handle.setLooping(true);
       if (seekPosition > Duration.zero) {
         await slot.handle.seekTo(seekPosition);
@@ -515,21 +522,13 @@ class PlaybackCoordinator extends ChangeNotifier {
       } else {
         await slot.handle.setVolume(1.0);
         _syncProgressFromSlot(slot);
-        if (shouldPlayNow) {
-          await _audioBridge.pause();
-          await slot.handle.play();
-          slot.phase = PlaybackPhase.playing;
-          _errorRetryAttempt = 0;
-          _errorRetryTimer?.cancel();
+        if (await _safePlayCurrent()) {
           _recordFirstFrameIfNeeded(slot);
-          _schedulePrefetchWhenStable(slot);
-          if (enablePreload && _feedVisible && !_inDetail) {
-            await _ensurePreload();
-          }
-        } else {
+        } else if (!slot.disposed) {
           await slot.handle.pause();
           slot.phase = PlaybackPhase.paused;
         }
+        await _ensurePreload();
       }
       notifyListeners();
     });
@@ -632,7 +631,7 @@ class PlaybackCoordinator extends ChangeNotifier {
         mediaCache?.cancelAllPrefetch('current_video_buffering');
         _startStallTimerIfNeeded(slot);
       } else {
-        _stallTimer?.cancel();
+        if (snap.isInitialized) _stallTimer?.cancel();
         if (snap.isCompleted) {
           slot.phase = PlaybackPhase.completed;
         } else if (snap.isPlaying) {
@@ -663,6 +662,13 @@ class PlaybackCoordinator extends ChangeNotifier {
     }
   }
 
+  /// A first load that takes too long counts as a stall, so `auto` can drop to 360p before the
+  /// init timeout. Cached files are local, so a lower quality would not help them.
+  void _startLoadTimerIfNeeded(PlayerSlot slot) {
+    if (slot.isFromCache || !shouldPlayNow) return;
+    _startStallTimerIfNeeded(slot);
+  }
+
   void _startStallTimerIfNeeded(PlayerSlot slot) {
     if (slot.quality == VideoQuality.low) return;
     if (qualitySelector.preference == QualityPreference.high) return;
@@ -672,13 +678,15 @@ class PlaybackCoordinator extends ChangeNotifier {
 
     _stallTimer = Timer(stallDowngradeThreshold, () {
       if (_disposed || slot.disposed || _currentSlot?.slotId != slot.slotId) return;
-      if (!slot.handle.snapshot.isBuffering) return;
+      final snap = slot.handle.snapshot;
+      if (snap.isInitialized && !snap.isBuffering) return;
       final pos = slot.handle.snapshot.position > Duration.zero
           ? slot.handle.snapshot.position
           : _lastKnownPosition;
       _lastKnownPosition = pos;
       qualitySelector.forceDowngradeAuto();
       _enqueue(() async {
+        if (slot.disposed || slot.mediaId != _currentMediaId) return;
         await _disposeSlot(_preloadSlot);
         _preloadSlot = null;
         await _disposeSlot(_currentSlot);
@@ -694,26 +702,68 @@ class PlaybackCoordinator extends ChangeNotifier {
     });
   }
 
-  Future<void> _safePlayCurrent() async {
+  bool _mayPlay(PlayerSlot slot) =>
+      !_disposed &&
+      !slot.disposed &&
+      _currentSlot?.slotId == slot.slotId &&
+      slot.mediaId == _currentMediaId &&
+      shouldPlayNow;
+
+  /// Plays the current slot and returns whether it is playing. The user can swipe away or
+  /// background the app during any `await` here, so permission is re-checked around `play()`.
+  Future<bool> _safePlayCurrent({bool takeOverAudio = false}) async {
     final slot = _currentSlot;
-    if (slot == null || slot.disposed || !slot.initialized) return;
-    if (_audioBridge.isPlaying) {
+    if (slot == null || slot.disposed || !slot.initialized) return false;
+    if (takeOverAudio && _audioBridge.isPlaying) {
       await _audioBridge.pause();
     }
+    if (!_mayPlay(slot)) return false;
     await slot.handle.setVolume(1.0);
+    if (!_mayPlay(slot)) return false;
     await slot.handle.play();
+    if (!_mayPlay(slot)) {
+      if (!slot.disposed) {
+        await slot.handle.pause();
+        slot.phase = PlaybackPhase.paused;
+        notifyListeners();
+      }
+      return false;
+    }
     slot.phase = PlaybackPhase.playing;
     _errorRetryAttempt = 0;
     _errorRetryTimer?.cancel();
     _syncProgressFromSlot(slot);
     _schedulePrefetchWhenStable(slot);
     notifyListeners();
+    return true;
+  }
+
+  /// Brings the feed back after a tab switch, detail page or background. If the page changed
+  /// while its settle timer was cancelled, the slot still holds the old video, so settle first.
+  Future<void> _resumeFeed() async {
+    if (!_feedVisible || _inDetail || !_appInForeground || _currentMediaId == null) return;
+    final slot = _currentSlot;
+    if (slot == null || slot.disposed || slot.mediaId != _currentMediaId) {
+      await _settleToCurrent(startPreload: true, settledAt: DateTime.now());
+      return;
+    }
+    if (shouldPlayNow) {
+      if (slot.phase == PlaybackPhase.error) {
+        retryCurrent();
+      } else if (slot.initialized) {
+        await _safePlayCurrent();
+      } else {
+        _startLoadTimerIfNeeded(slot);
+      }
+    }
+    await _ensurePreload();
   }
 
   // --- Public controls ---
   Future<void> togglePlayPause() async {
     final slot = _currentSlot;
-    if (slot == null || slot.disposed) return;
+    // Until the new page settles, the slot still belongs to the page the user just left.
+    if (slot == null || slot.disposed || slot.mediaId != _currentMediaId) return;
     if (slot.phase == PlaybackPhase.error) {
       retryCurrent();
       return;
@@ -726,7 +776,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       slot.phase = PlaybackPhase.paused;
     } else {
       _userPaused = false;
-      await _safePlayCurrent();
+      await _safePlayCurrent(takeOverAudio: true);
     }
     notifyListeners();
   }
@@ -813,16 +863,7 @@ class PlaybackCoordinator extends ChangeNotifier {
         _preloadSlot = null;
         notifyListeners();
       } else {
-        if (shouldPlayNow && _currentSlot != null && _currentSlot!.initialized) {
-          await _safePlayCurrent();
-        } else if (_currentSlot?.phase == PlaybackPhase.error && shouldPlayNow) {
-          retryCurrent();
-        } else if (_currentMediaId != null && _currentSlot == null) {
-          await _settleToCurrent(startPreload: true, settledAt: DateTime.now());
-        }
-        if (enablePreload && !_inDetail) {
-          await _ensurePreload();
-        }
+        await _resumeFeed();
       }
     });
   }
@@ -837,16 +878,7 @@ class PlaybackCoordinator extends ChangeNotifier {
   void exitDetail() {
     if (!_inDetail) return;
     _inDetail = false;
-    _enqueue(() async {
-      if (shouldPlayNow && _currentSlot != null && _currentSlot!.initialized) {
-        await _safePlayCurrent();
-      } else if (_currentSlot?.phase == PlaybackPhase.error && shouldPlayNow) {
-        retryCurrent();
-      }
-      if (enablePreload && _feedVisible) {
-        await _ensurePreload();
-      }
-    });
+    _enqueue(_resumeFeed);
   }
 
   void onAppLifecycleChanged(bool foreground) {
@@ -856,13 +888,7 @@ class PlaybackCoordinator extends ChangeNotifier {
       _cancelBackgroundTimers();
       _pauseCurrentImmediately();
     } else {
-      _enqueue(() async {
-        if (shouldPlayNow && _currentSlot != null && _currentSlot!.initialized) {
-          await _safePlayCurrent();
-        } else if (_currentSlot?.phase == PlaybackPhase.error && shouldPlayNow) {
-          retryCurrent();
-        }
-      });
+      _enqueue(_resumeFeed);
     }
   }
 
